@@ -41,6 +41,14 @@ def preview_html(img: Image.Image) -> str:
     return f'<div class="preview"><img src="data:image/jpeg;base64,{b64}"></div>'
 
 
+def run_script(html: str):
+    # st.components.v1.html is deprecated in newer Streamlit; use st.iframe when it exists
+    if hasattr(st, "iframe"):
+        st.iframe(html, height=1)
+    else:
+        components.html(html, height=0)
+
+
 def confidence(p: float) -> str:
     # based on how far the probability is from 0.5 (a heuristic, not a calibrated confidence)
     d = abs(p - 0.5) * 2
@@ -67,7 +75,7 @@ div.element-container:has(style){display:none !important;}
 .st-key-inputs{position:relative;gap:0;}
 
 /* top bar */
-.topbar{display:flex;align-items:center;padding:14px 1.4rem;background:var(--bar);border-bottom:1px solid var(--line);margin:0 -1.4rem 28px;}
+.topbar{display:flex;align-items:center;height:64px;box-sizing:border-box;padding:0 1.4rem;background:var(--bar);border-bottom:1px solid var(--line);margin:0 -1.4rem 28px;}
 .brand{display:flex;align-items:center;}
 .brand .name{font-size:1.5rem;font-weight:700;color:var(--ink);}
 .brand .name span{color:var(--red);}
@@ -153,6 +161,39 @@ div.element-container:has(style){display:none !important;}
 .stat small{display:block;color:var(--muted);font-size:.9rem;}
 .stat b{font-size:1.15rem;color:var(--ink);}
 .foot{color:var(--muted);font-size:.85rem;margin-top:6px;text-align:center;}
+
+/* top bar with nav on the right (built from keyed containers, no reliance on st.tabs internals) */
+.st-key-topbar{background:var(--bar);border-bottom:1px solid var(--line);margin:0 -1.4rem 28px !important;padding:0 1.4rem;gap:0;width:calc(100% + 2.8rem) !important;max-width:none !important;box-sizing:border-box;}
+.st-key-topbar [data-testid="stHorizontalBlock"]{align-items:center;flex-wrap:nowrap !important;gap:0;min-height:64px;}
+.st-key-topbar [data-testid="stColumn"],.st-key-topbar [data-testid="column"]{min-width:0 !important;}
+.st-key-topbar [data-testid="stColumn"]:not(:first-child),.st-key-topbar [data-testid="column"]:not(:first-child){flex:0 0 auto !important;width:auto !important;}
+.st-key-topbar [data-testid="stMarkdown"] p,.st-key-topbar [data-testid="stMarkdownContainer"]{margin:0;}
+.st-key-topbar [data-testid="stElementContainer"],.st-key-topbar div.element-container{width:auto;}
+.st-key-topbar [data-testid="stButton"]{width:auto;}
+.st-key-topbar button{height:64px;min-height:64px;padding:0 18px;background:transparent !important;border:0 !important;border-bottom:3px solid transparent !important;border-radius:0 !important;box-shadow:none !important;}
+.st-key-topbar button p{color:var(--muted) !important;font-size:1.05rem !important;font-weight:600 !important;}
+.st-key-topbar button:hover p{color:var(--ink) !important;}
+.st-key-nav_detector_on button,.st-key-nav_about_on button{border-bottom-color:var(--red) !important;}
+.st-key-nav_detector_on button p,.st-key-nav_about_on button p{color:var(--ink) !important;}
+@media (max-width:700px){.brand .sub{display:none;}}
+/* avoid a stray horizontal scrollbar from the full-bleed bar */
+[data-testid="stMain"],[data-testid="stAppViewContainer"]{overflow-x:hidden;}
+
+/* about page */
+.about{max-width:1180px;padding:0 4px 24px;}
+.about .a-h2{font-size:1.9rem;font-weight:700;color:var(--ink);line-height:1.2;margin:0 0 8px;}
+.about .a-h3{font-size:1.25rem;font-weight:700;color:var(--ink);line-height:1.3;margin:30px 0 8px;}
+/* hide the hover "link" icon Streamlit adds next to headings */
+[data-testid="stHeaderActionElements"],a.anchor,[data-testid="StyledLinkIconContainer"] > a:not([href^="http"]){display:none !important;}
+.about p{color:var(--muted);font-size:1.05rem;line-height:1.65;max-width:720px;margin:0 0 14px;}
+.ds-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:18px 0 6px;max-width:1180px;}
+@media (max-width:900px){.ds-grid{grid-template-columns:1fr;}}
+.ds-card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px 22px 22px;display:flex;flex-direction:column;}
+.ds-card .n{font-size:2rem;font-weight:800;color:var(--red);line-height:1.1;}
+.ds-card .h{font-size:1.1rem;font-weight:700;color:var(--ink);margin:6px 0 10px;line-height:1.35;}
+.ds-card p{font-size:.98rem;line-height:1.55;margin:0 0 16px;max-width:none;flex:1;}
+.ds-card a{color:var(--red);font-weight:600;text-decoration:underline;}
+.ds-card a:hover{color:var(--red2);}
 </style>
 """
 st.markdown(CSS, unsafe_allow_html=True)
@@ -194,87 +235,155 @@ def stats_html(p: float, secs: float) -> str:
             f'</div>')
 
 
-TOPBAR = ('<div class="topbar"><div class="brand"><div class="name">Lens <span>AI</span></div>'
-          '<div class="sub">AI-image detector</div></div></div>')
-
-st.markdown(TOPBAR, unsafe_allow_html=True)
-st.markdown('<div class="page-title">Check whether an image was AI-generated</div>'
-            '<div class="page-sub">Add an image, then scan it. You will get a likelihood score below.</div>',
-            unsafe_allow_html=True)
+BRAND = ('<div class="brand"><div class="name">Lens <span>AI</span></div>'
+         '<div class="sub">AI-image detector</div></div>')
 
 
-# bump a counter BEFORE the rerun so the preview container gets a fresh key
-# (new key -> remount -> the CSS pop animation replays on every scan)
-def _on_scan():
-    st.session_state["scans"] = st.session_state.get("scans", 0) + 1
+def _go(p):
+    st.session_state["page"] = p
 
 
-# ------------------------------------------------------------------ inspection zone (top)
-with st.container(key="inspect_card"):
-    img = st.session_state.get("img")
-    pill = ('<span class="pill"><i></i>Ready to scan</span>' if img is not None
-            else '<span class="pill wait"><i></i>Waiting for image</span>')
-    st.markdown(card_header(I_SEARCH, "Inspection Zone", pill), unsafe_allow_html=True)
+page = st.session_state.get("page", "detector")
 
-    with st.container(key="inputs"):
-        up = st.file_uploader("Upload an image", type=["jpg", "jpeg", "png", "webp"], label_visibility="collapsed")
-        paste = pbutton("Paste from clipboard", background_color="#d63d4f",
-                        hover_background_color="#e0566b", text_color="#FFFFFF")
+with st.container(key="topbar"):
+    c_brand, c_det, c_about = st.columns([1, 0.0001, 0.0001])
+    with c_brand:
+        st.markdown(BRAND, unsafe_allow_html=True)
+    with c_det:
+        st.button("Detector", key="nav_detector_" + ("on" if page == "detector" else "off"),
+                  on_click=_go, args=("detector",))
+    with c_about:
+        st.button("About", key="nav_about_" + ("on" if page == "about" else "off"),
+                  on_click=_go, args=("about",))
 
-    # keep the most recently added image (upload or paste) in session state
-    new = None
-    if paste.image_data is not None:
-        k = ("paste", thumb_key(paste.image_data))
-        if st.session_state.get("last_paste") != k:
-            st.session_state["last_paste"] = k
-            new = paste.image_data.convert("RGB")
-    if up is not None:
-        k = ("up", up.name, up.size)
-        if st.session_state.get("last_up") != k:
-            st.session_state["last_up"] = k
-            new = ImageOps.exif_transpose(Image.open(up)).convert("RGB")
-    if new is not None:
-        st.session_state["img"] = new
-        st.session_state["result"] = None
+if page == "detector":
+    st.markdown('<div class="page-title">Check whether an image was AI-generated</div>'
+                '<div class="page-sub">Add an image, then scan it. You will get a likelihood score below.</div>',
+                unsafe_allow_html=True)
 
-    img = st.session_state.get("img")
-    if img is not None:
-        n = st.session_state.get("scans", 0)
-        with st.container(key=f"pop_{n}" if n > 0 else "still"):
-            st.markdown(preview_html(img), unsafe_allow_html=True)
 
-    detect = st.button("Scan Image", key="detect", disabled=img is None, on_click=_on_scan)
+    # bump a counter BEFORE the rerun so the preview container gets a fresh key
+    # (new key -> remount -> the CSS pop animation replays on every scan)
+    def _on_scan():
+        st.session_state["scans"] = st.session_state.get("scans", 0) + 1
+    st.session_state["pop_now"] = True
 
-    if detect and img is not None:
-        t0 = time.perf_counter()
-        with st.spinner("Analyzing..."):
-            p = predict(img)
-        st.session_state["result"] = {"p": p, "secs": time.perf_counter() - t0}
-        st.session_state["scroll"] = True
 
-# ------------------------------------------------------------------ results (bottom, only after a scan)
-res = st.session_state.get("result")
-if res:
-    st.markdown('<div id="results-anchor"></div>', unsafe_allow_html=True)
-    with st.container(key="result_card"):
-        st.markdown(card_header(I_CHART, "Diagnostic Results", '<span class="pill"><i></i>Analysis complete</span>'),
-                    unsafe_allow_html=True)
-        st.markdown(f'<div class="res-grid">{verdict_html(res["p"])}{stats_html(res["p"], res["secs"])}</div>',
-                    unsafe_allow_html=True)
+    # ------------------------------------------------------------------ inspection zone (top)
+    with st.container(key="inspect_card"):
+        img = st.session_state.get("img")
+        pill = ('<span class="pill"><i></i>Ready to scan</span>' if img is not None
+                else '<span class="pill wait"><i></i>Waiting for image</span>')
+        st.markdown(card_header(I_SEARCH, "Inspection Zone", pill), unsafe_allow_html=True)
 
-# after a scan, smoothly scroll down to the results
-if res and st.session_state.pop("scroll", False):
-    with st.container(key="scroller"):
-        components.html(
-            f"""<script>
-            // {time.time()}
-            setTimeout(function(){{
-              var el = window.parent.document.getElementById("results-anchor");
-              if (el) el.scrollIntoView({{behavior: "smooth", block: "start"}});
-            }}, 200);
-            </script>""",
-            height=0,
-        )
+        with st.container(key="inputs"):
+            up = st.file_uploader("Upload an image", type=["jpg", "jpeg", "png", "webp"], label_visibility="collapsed")
+            paste = pbutton("Paste from clipboard", background_color="#d63d4f",
+                            hover_background_color="#e0566b", text_color="#FFFFFF")
 
-st.markdown('<div class="foot">Results are indicators of likely AI generation, not proof.</div>',
-            unsafe_allow_html=True)
+        # keep the most recently added image (upload or paste) in session state
+        new = None
+        if paste.image_data is not None:
+            k = ("paste", thumb_key(paste.image_data))
+            if st.session_state.get("last_paste") != k:
+                st.session_state["last_paste"] = k
+                new = paste.image_data.convert("RGB")
+        if up is not None:
+            k = ("up", up.name, up.size)
+            if st.session_state.get("last_up") != k:
+                st.session_state["last_up"] = k
+                new = ImageOps.exif_transpose(Image.open(up)).convert("RGB")
+        if new is not None:
+            st.session_state["img"] = new
+            st.session_state["scroll"] = "scan"      # bring the Scan button into view
+            st.session_state["result"] = None
+
+        img = st.session_state.get("img")
+        if img is not None:
+            n = st.session_state.get("scans", 0)
+            with st.container(key=f"pop_{n}" if st.session_state.pop("pop_now", False) else "still"):
+                st.markdown(preview_html(img), unsafe_allow_html=True)
+
+        detect = st.button("Scan Image", key="detect", disabled=img is None, on_click=_on_scan)
+
+        if detect and img is not None:
+            t0 = time.perf_counter()
+            with st.spinner("Analyzing..."):
+                p = predict(img)
+            st.session_state["result"] = {"p": p, "secs": time.perf_counter() - t0}
+            st.session_state["scroll"] = "results"
+
+    # ------------------------------------------------------------------ results (bottom, only after a scan)
+    res = st.session_state.get("result")
+    if res:
+        st.markdown('<div id="results-anchor"></div>', unsafe_allow_html=True)
+        with st.container(key="result_card"):
+            st.markdown(card_header(I_CHART, "Diagnostic Results", '<span class="pill"><i></i>Analysis complete</span>'),
+                        unsafe_allow_html=True)
+            st.markdown(f'<div class="res-grid">{verdict_html(res["p"])}{stats_html(res["p"], res["secs"])}</div>',
+                        unsafe_allow_html=True)
+
+    # smooth auto-scroll: to the Scan button after an image is added, to the results after a scan
+    target = st.session_state.pop("scroll", None)
+    if target == "results" and not res:
+        target = None
+    if target:
+        sel, block = (("#results-anchor", "start") if target == "results" else (".st-key-detect", "center"))
+        with st.container(key="scroller"):
+            run_script(
+                f"""<script>
+                // {time.time()}
+                setTimeout(function(){{
+                  var el = window.parent.document.querySelector("{sel}");
+                  if (el) el.scrollIntoView({{behavior: "smooth", block: "{block}"}});
+                }}, 400);
+                </script>"""
+            )
+
+    st.markdown('<div class="foot">Results are indicators of likely AI generation, not proof.</div>',
+                unsafe_allow_html=True)
+
+
+# ------------------------------------------------------------------ about tab
+DATASETS = [
+    ("12.7k", "Midjourney, DALL-E, Stable Diffusion and Nano Banana Pro",
+     "A balanced set of real and AI images. The AI half comes from some of the newest mainstream generators, "
+     "including Nano Banana Pro.",
+     "https://huggingface.co/datasets/julienlucas/midjourney-dalle-sd-nanobananapro-dataset"),
+    ("179k", "AI vs real image detection",
+     "The largest of the three. It adds the volume and variety the model needs to learn what everyday real "
+     "and fake images look like.",
+     "https://huggingface.co/datasets/Hemg/ai-vs-real-image-detection"),
+    ("2.8k", "Art images, AI and real",
+     "Paintings and drawings. AI art from Ideogram, Civitai, Copilot, Stable Diffusion XL and OpenArt, "
+     "against real art from museum and gallery collections.",
+     "https://huggingface.co/datasets/DataScienceProject/Art_Images_Ai_And_Real_"),
+]
+
+cards = "".join(
+    f'<div class="ds-card"><div class="n">{n}</div><div class="h">{h}</div><p>{d}</p>'
+    f'<a href="{u}" target="_blank" rel="noopener noreferrer">View dataset</a></div>'
+    for n, h, d, u in DATASETS
+)
+
+ABOUT_HTML = f"""
+<div class="about">
+  <div class="a-h2">About Lens AI</div>
+  <p class="lead">Lens AI estimates how likely it is that an image was made by an AI image generator. It is a
+  classifier trained on labeled examples of real and AI-generated images, so it gives you a probability and the
+  signals behind it, not a final verdict.</p>
+
+  <div class="a-h3">How it was trained</div>
+  <p>The model learned from three public datasets, roughly 194,000 labeled images in total. Together they cover
+  recent generators, a large general pool of images, and artwork.</p>
+  <div class="ds-grid">{cards}</div>
+
+  <div class="a-h3">Why newer tools matter</div>
+  <p>A detector trained only on older generators tends to miss images from newer ones, because each generation of
+  tools leaves different traces. Including recent systems keeps Lens AI more current, but new generators are
+  released constantly, so accuracy will drift over time unless the model is retrained.</p>
+</div>
+"""
+
+if page == "about":
+    st.markdown(ABOUT_HTML, unsafe_allow_html=True)
